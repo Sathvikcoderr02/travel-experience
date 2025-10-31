@@ -1,12 +1,24 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from 'yup';
-import { Experience } from '@/lib/api/experiences';
+import { Experience as APIExperience } from '@/lib/api/experiences';
+import { PromoCodeInput } from './PromoCodeInput';
 
+// Extend the API Experience type with our local properties
+interface Experience extends Omit<APIExperience, 'slots'> {
+  slots?: Array<{
+    _id?: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    maxGuests: number;
+    price?: number;
+  }>;
+}
 
 const schema = yup.object({
   firstName: yup.string().required('First name is required'),
@@ -36,11 +48,17 @@ export function CheckoutForm({ experience, initialValues }: CheckoutFormProps) {
   const searchParams = useSearchParams();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
-  const [showPromoField, setShowPromoField] = useState(false);
-  const [promoApplied, setPromoApplied] = useState(false);
-  const [promoError, setPromoError] = useState('');
+  
+  // Promo code state
+  const [appliedPromoCode, setAppliedPromoCode] = useState('');
   const [promoDiscount, setPromoDiscount] = useState(0);
+  const [promoError, setPromoError] = useState('');
+  
+  // Price state
+  const [originalPrice, setOriginalPrice] = useState(experience.price * initialValues.guests);
+  const [finalPrice, setFinalPrice] = useState(experience.price * initialValues.guests);
 
+  // Initialize form
   const form = useForm<FormData>({
     resolver: yupResolver(schema),
     defaultValues: {
@@ -54,57 +72,69 @@ export function CheckoutForm({ experience, initialValues }: CheckoutFormProps) {
     },
   });
 
-  const { register, handleSubmit, formState: { errors }, watch, setValue } = form;
+  // Calculate the subtotal based on the selected date/time slot
+  const calculateSubtotal = useCallback(() => {
+    const guests = form.watch('guests') || 1;
+    const selectedDate = form.watch('date');
+    const selectedTime = form.watch('time');
+    
+    if (selectedDate && selectedTime && experience.slots) {
+      const slot = experience.slots.find(s => 
+        s.date === selectedDate && s.startTime === selectedTime
+      );
+      
+      if (slot?.price !== undefined) {
+        return slot.price * guests;
+      }
+    }
+    
+    return experience.price * guests;
+  }, [experience, form]);
+  
+  // Calculate the total price with tax and promo discount
+  const calculateTotal = useCallback(() => {
+    const subtotal = calculateSubtotal();
+    const tax = subtotal * 0.1; // 10% tax
+    return Math.max(0, subtotal + tax - promoDiscount);
+  }, [calculateSubtotal, promoDiscount]);
+  
+  // Calculate the total price
+  const subtotal = calculateSubtotal();
+  const tax = subtotal * 0.1; // 10% tax for example
+  const total = Math.max(0, subtotal + tax - promoDiscount);
+  
+  // Update final price when dependencies change
+  useEffect(() => {
+    const newSubtotal = calculateSubtotal();
+    setOriginalPrice(newSubtotal);
+    setFinalPrice(Math.max(0, newSubtotal + (newSubtotal * 0.1) - promoDiscount));
+  }, [calculateSubtotal, promoDiscount]);
+  
+  // Handle promo code application
+  const handlePromoCodeApply = useCallback(async (code: string, discount: number) => {
+    setAppliedPromoCode(code);
+    setPromoDiscount(discount);
+    setPromoError('');
+    form.setValue('promoCode', code);
+  }, [form]);
+  
+  // Handle promo code removal
+  const handlePromoCodeRemove = useCallback(() => {
+    setAppliedPromoCode('');
+    setPromoDiscount(0);
+    setPromoError('');
+    form.setValue('promoCode', '');
+  }, [form]);
+
+  const { register, handleSubmit, formState: { errors }, watch } = form;
 
   const selectedDate = watch('date');
   const selectedTime = watch('time');
   const guestCount = watch('guests', initialValues.guests);
-  const promoCode = watch('promoCode');
 
-  const selectedSlot = experience.availableSlots?.find(
-    (slot: { date: string; startTime: string }) =>
-      slot.date === selectedDate &&
-      slot.startTime === selectedTime
-  ) || null;
-
-  const subtotal = experience.price * guestCount;
-  const total = subtotal - promoDiscount;
-
-  const validatePromoCode = async () => {
-    if (!promoCode) {
-      setPromoError('Please enter a promo code');
-      return;
-    }
-
-    try {
-      // In a real app, this would be an API call
-      // const response = await apiClient.post('/promo/validate', {
-      //   code: promoCode,
-      //   experienceId: experience._id,
-      //   amount: subtotal,
-      // });
-      
-      // Mock validation
-      const validPromoCodes = ['SAVE10', 'WELCOME20'];
-      
-      if (!validPromoCodes.includes(promoCode)) {
-        throw new Error('Invalid promo code');
-      }
-
-      // Mock discount calculation
-      const discount = promoCode === 'SAVE10' 
-        ? Math.min(10, subtotal * 0.1) // 10% off, max $10
-        : Math.min(20, subtotal * 0.2); // 20% off, max $20
-
-      setPromoApplied(true);
-      setPromoDiscount(discount);
-      setPromoError('');
-    } catch (err) {
-      setPromoError('Invalid or expired promo code');
-      setPromoApplied(false);
-      setPromoDiscount(0);
-    }
-  };
+  const selectedSlot = experience.slots?.find(
+    (slot) => slot.date === selectedDate && slot.startTime === selectedTime
+  );
 
   const onSubmit: SubmitHandler<FormData> = async (data) => {
     if (!selectedSlot) {
@@ -113,21 +143,22 @@ export function CheckoutForm({ experience, initialValues }: CheckoutFormProps) {
     }
 
     setIsLoading(true);
-    setError('');
-
     try {
       const bookingData = {
         experienceId: experience._id,
-        slotId: selectedSlot.id,
-        attendees: guestCount,
-        customer: {
+        slotId: selectedSlot._id, // Changed from id to _id to match the type definition
+        date: selectedDate,
+        time: selectedTime,
+        guests: guestCount,
+        contactInfo: {
           firstName: data.firstName,
           lastName: data.lastName,
           email: data.email,
           phone: data.phone,
         },
         specialRequests: data.specialRequests,
-        promoCode: promoApplied ? promoCode : undefined,
+        promoCode: appliedPromoCode ? appliedPromoCode : undefined,
+        discountAmount: promoDiscount ? promoDiscount : 0,
         amount: total,
       };
 
@@ -312,60 +343,16 @@ export function CheckoutForm({ experience, initialValues }: CheckoutFormProps) {
           />
         </div>
       </div>
-
-      <div>
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-medium text-gray-900">Promo Code</h2>
-          {!showPromoField && !promoApplied && (
-            <button
-              type="button"
-              onClick={() => setShowPromoField(true)}
-              className="text-sm font-medium text-indigo-600 hover:text-indigo-500"
-            >
-              Add promo code
-            </button>
-          )}
-        </div>
-
-        {showPromoField && (
-          <div className="mt-2 flex">
-            <div className="flex-1">
-              <input
-                type="text"
-                id="promoCode"
-                {...register('promoCode')}
-                placeholder="Enter promo code"
-                className={`block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm ${
-                  promoError ? 'border-red-300' : 'border'
-                }`}
-                disabled={promoApplied}
-              />
-              {promoError && (
-                <p className="mt-1 text-sm text-red-600">{promoError}</p>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={validatePromoCode}
-              disabled={!promoCode || promoApplied}
-              className="ml-2 inline-flex items-center rounded-md border border-transparent bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {promoApplied ? 'Applied' : 'Apply'}
-            </button>
-            {promoApplied && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPromoApplied(false);
-                  setPromoDiscount(0);
-                  setValue('promoCode', '');
-                }}
-                className="ml-2 text-sm font-medium text-red-600 hover:text-red-500"
-              >
-                Remove
-              </button>
-            )}
-          </div>
+      <div className="mt-4">
+        <PromoCodeInput
+          amount={subtotal}
+          onApply={handlePromoCodeApply}
+          onRemove={handlePromoCodeRemove}
+          appliedCode={appliedPromoCode}
+          discountAmount={promoDiscount}
+        />
+        {promoError && (
+          <p className="mt-1 text-sm text-red-600">{promoError}</p>
         )}
       </div>
 
@@ -377,9 +364,9 @@ export function CheckoutForm({ experience, initialValues }: CheckoutFormProps) {
               <span className="text-gray-600">Subtotal</span>
               <span>${subtotal.toFixed(2)}</span>
             </div>
-            {promoApplied && (
+            {appliedPromoCode && (
               <div className="flex justify-between">
-                <span className="text-gray-600">Promo Code ({promoCode})</span>
+                <span className="text-gray-600">Promo Code ({appliedPromoCode})</span>
                 <span className="text-green-600">-${promoDiscount.toFixed(2)}</span>
               </div>
             )}

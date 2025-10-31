@@ -1,95 +1,177 @@
 'use client';
 
-import { useState } from 'react';
-import { useForm, SubmitHandler } from 'react-hook-form';
-import { format, addDays } from 'date-fns';
-import { CalendarIcon, UserGroupIcon, TagIcon } from '@heroicons/react/24/outline';
+import { useState, useMemo, useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { useSession } from 'next-auth/react';
+
+declare module 'next-auth' {
+  interface Session {
+    accessToken?: string;
+    user: {
+      id: string;
+      name?: string | null;
+      email?: string | null;
+    };
+  }
+}
+import { format, addDays, isAfter, isBefore, isSameDay, parseISO } from 'date-fns';
+import { CalendarIcon, UserGroupIcon } from '@heroicons/react/24/outline';
+import { PromoCodeInput } from '../checkout/PromoCodeInput';
 import { DateRange } from 'react-date-range';
 import 'react-date-range/dist/styles.css';
 import 'react-date-range/dist/theme/default.css';
-import { Experience as APIExperience } from '@/lib/api/experiences';
+import type { SubmitHandler } from 'react-hook-form';
+import type { Experience as APIExperience } from '@/lib/api/experiences';
 
-// Extend the API Experience type with our local properties
-interface Experience extends Omit<APIExperience, 'slots'> {
-  slots: Array<{
-    _id?: string;
-    startTime: string;
-    endTime: string;
-    availableSeats: number;
-    price: number;
-    date: string;
-  }>;
-}
-
-interface TimeSlot {
+// Define the slot type based on the actual data structure
+interface ExperienceSlot {
   _id?: string;
   startTime: string;
   endTime: string;
   availableSeats: number;
   price: number;
-  date: string;
+  date: string | Date;
+  slotId?: string;
+  value?: string;
+  label?: string;
+}
+
+// Extend the API Experience type with our local properties
+interface Experience extends Omit<APIExperience, 'slots'> {
+  slots: ExperienceSlot[];
 }
 
 type BookingFormData = {
   date: string;
   time: string;
   guests: number;
+  name: string;
+  email: string;
+  phone: string;
   promoCode?: string;
   specialRequests?: string;
 };
 
 type BookingFormProps = {
-  experience: Experience;
+  experience: Experience & {
+    slots: ExperienceSlot[];
+  };
   onClose: () => void;
 };
 
 export function BookingForm({ experience, onClose }: BookingFormProps) {
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showPromoField, setShowPromoField] = useState(false);
+  // State management
+  const [showDatePicker, setShowDatePicker] = useState<boolean>(false);
   const [selectedDate, setSelectedDate] = useState<Date>(addDays(new Date(), 1));
   const [selectedTime, setSelectedTime] = useState<string>('');
-  const [promoCode, setPromoCode] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [bookingSuccess, setBookingSuccess] = useState(false);
-  const [bookingError, setBookingError] = useState('');
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [bookingSuccess, setBookingSuccess] = useState<boolean>(false);
+  const [bookingRef, setBookingRef] = useState<string>('');
+  const [bookingError, setBookingError] = useState<string>('');
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
+  const [promoDiscount, setPromoDiscount] = useState<number>(0);
+  const [promoError, setPromoError] = useState<string>('');
+  const { data: session, status } = useSession();
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
 
+  useEffect(() => {
+    setIsAuthenticated(status === 'authenticated');
+  }, [status]);
+
+  // Redirect to login if not authenticated
+  useEffect(() => {
+    if (status === 'unauthenticated') {
+      setBookingError('You must be logged in to make a booking');
+    }
+  }, [status]);
+  
+  // Form handling with react-hook-form
   const {
     register,
     handleSubmit,
     formState: { errors },
     watch,
-    setValue
+    setValue,
+    getValues,
+    setError,
+    clearErrors
   } = useForm<BookingFormData>({
     defaultValues: {
       date: format(selectedDate, 'yyyy-MM-dd'),
       time: '',
       guests: 1,
+      name: '',
+      email: '',
+      phone: '',
       promoCode: '',
       specialRequests: ''
     }
   });
 
-  // Get current guests value from form
+  // Helper function to format dates for comparison
+  const formatDateForComparison = (date: Date | string): string => {
+    if (!date) return '';
+    try {
+      const d = new Date(date);
+      // Check if the date is valid
+      if (isNaN(d.getTime())) {
+        return '';
+      }
+      return format(d, 'yyyy-MM-dd');
+    } catch (error) {
+      console.error('Error formatting date:', error);
+      return '';
+    }
+  };
+
+  // Watch form values with proper typing
+  const formValues = watch();
   const currentGuests = watch('guests');
+  
+  // Get the selected slot based on form values
+  const availableSlots = useMemo<ExperienceSlot[]>(() => {
+    if (!selectedDate) return [];
+    return experience.slots
+      .filter(slot => {
+        try {
+          const slotDate = new Date(slot.date);
+          return (
+            !isNaN(slotDate.getTime()) &&
+            formatDateForComparison(slotDate) === formatDateForComparison(selectedDate) &&
+            slot.availableSeats >= currentGuests
+          );
+        } catch (error) {
+          console.error('Error processing slot date:', error, slot);
+          return false;
+        }
+      })
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }, [experience.slots, selectedDate, currentGuests, formatDateForComparison]);
 
-  const handleSlotClick = (date: string, time: string) => {
-    const slotDate = new Date(date);
-    setSelectedDate(slotDate);
-    setSelectedTime(time);
-    setValue('date', format(slotDate, 'yyyy-MM-dd'));
-    setValue('time', time);
-    setShowDatePicker(false);
+  const handleSlotClick = (date: string | Date, time: string) => {
+    try {
+      const slotDate = new Date(date);
+      if (isNaN(slotDate.getTime())) {
+        throw new Error('Invalid date');
+      }
+      setSelectedDate(slotDate);
+      setSelectedTime(time);
+      setValue('date', format(slotDate, 'yyyy-MM-dd'), { shouldValidate: true });
+      setValue('time', time, { shouldValidate: true });
+      setShowDatePicker(false);
+      // Clear any previous time selection errors
+      clearErrors('time');
+    } catch (error) {
+      console.error('Error handling slot click:', error);
+      setBookingError('Failed to select time slot. Please try again.');
+    }
   };
 
-  const formatDateForComparison = (date: Date | string) => {
-    const d = new Date(date);
-    return d.toISOString().split('T')[0];
-  };
 
   // Group slots by date
-  const slotsByDate = (experience.slots || []).reduce<Record<string, TimeSlot[]>>((acc, slot) => {
+  const slotsByDate = (experience.slots || []).reduce<Record<string, ExperienceSlot[]>>((acc, slot) => {
     try {
-      const slotDate = slot.date ? new Date(slot.date).toISOString().split('T')[0] : null;
+      const slotDate = slot.date ? format(new Date(slot.date), 'yyyy-MM-dd') : null;
       if (!slotDate) return acc;
       
       if (!acc[slotDate]) {
@@ -98,7 +180,7 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
       acc[slotDate].push(slot);
       return acc;
     } catch (error) {
-      console.error('Error processing slot:', slot, error);
+      console.error('Error processing slot date:', error, slot);
       return acc;
     }
   }, {});
@@ -113,81 +195,194 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
       value: slot.startTime,
       label: `${slot.startTime} - ${slot.endTime} (${slot.availableSeats} spot${slot.availableSeats !== 1 ? 's' : ''} left)`,
       availableSeats: slot.availableSeats,
-      price: slot.price,
       slotId: slot._id || `slot-${Math.random().toString(36).substr(2, 9)}`
     }));
   })();
 
   const onSubmit: SubmitHandler<BookingFormData> = async (data) => {
-    if (data.guests > experience.maxGroupSize) {
-      setBookingError(`Maximum group size is ${experience.maxGroupSize}`);
-      return;
-    }
-
-    const selectedSlot = experience.slots.find((slot) => {
-        try {
-          return (
-            formatDateForComparison(new Date(slot.date)) === formatDateForComparison(selectedDate) &&
-            slot.startTime === data.time
-          );
-        } catch (error) {
-          console.error('Error finding selected slot:', error);
-          return false;
-        }
-      }
-    );
-
-    if (!selectedSlot) {
-      setBookingError('Please select a valid time slot');
-      return;
-    }
-
-    if (data.guests > (selectedSlot?.availableSeats || 0)) {
-      setBookingError(`Only ${selectedSlot?.availableSeats} spots available for this time slot`);
-      return;
-    }
-
-    setIsLoading(true);
-    setBookingError('');
-
+    if (isLoading) return;
+    
     try {
-      // In a real app, this would be an API call
-      // const result = await bookExperience({
-      //   experienceId: experience._id,
-      //   slotId: selectedSlot._id,
-      //   attendees: guests,
-      //   specialRequests: data.specialRequests,
-      //   promoCode: data.promoCode,
-      // });
+      setIsLoading(true);
+      setBookingError('');
       
-      // Mock success
-      setTimeout(() => {
+      // Validate time slot is selected
+      if (!data.time) {
+        setError('time', {
+          type: 'manual',
+          message: 'Please select a time slot',
+        });
         setIsLoading(false);
-        setBookingSuccess(true);
-        // In a real app, you would redirect to a booking confirmation page
-        // router.push(`/bookings/${result.bookingId}`);
-      }, 1500);
+        return;
+      }
+      
+      // Find the selected slot
+      const selectedSlot = experience.slots.find(slot => 
+        formatDateForComparison(slot.date) === formatDateForComparison(selectedDate) &&
+        slot.startTime === data.time
+      );
+
+      if (!selectedSlot) {
+        setError('time', {
+          type: 'manual',
+          message: 'Please select a valid time slot',
+        });
+        setIsLoading(false);
+        return;
+      }
+
+      if (data.guests > (selectedSlot.availableSeats || 0)) {
+        throw new Error(`Only ${selectedSlot.availableSeats} spots available for this time slot`);
+      }
+
+      // Calculate total amount
+      const subtotal = selectedSlot.price * data.guests;
+      const totalAmount = subtotal - promoDiscount;
+
+      // Prepare the booking data for the backend
+      const bookingData = {
+        experienceId: experience._id,
+        experienceTitle: experience.title,
+        date: data.date, // Ensure this is in YYYY-MM-DD format
+        slot: {
+          startTime: selectedSlot.startTime,
+          endTime: selectedSlot.endTime,
+          price: selectedSlot.price
+        },
+        attendees: [{
+          name: data.name,
+          email: data.email,
+          phone: data.phone
+        }],
+        payment: {
+          amount: totalAmount,
+          currency: 'USD',
+          status: 'pending'
+        },
+        // Keep promo code related fields as is
+        promoCode: appliedPromoCode || undefined,
+        discountAmount: promoDiscount,
+        status: 'confirmed',
+        specialRequests: data.specialRequests || ''
+      };
+
+      if (!isAuthenticated || !session) {
+        throw new Error('You must be logged in to make a booking');
+      }
+
+      const token = session.accessToken;
+      if (!token) {
+        throw new Error('No access token found. Please log in again.');
+      }
+
+      // Submit booking with auth token
+      const response = await fetch('/api/bookings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(bookingData),
+      });
+
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.message || 'Failed to create booking');
+      }
+
+      const result = await response.json();
+      setBookingRef(result.referenceId);
+      setBookingSuccess(true);
+      
     } catch (error) {
-      console.error('Booking failed:', error);
-      setBookingError('Failed to book. Please try again.');
+      console.error('Booking error:', error);
+      setBookingError(error instanceof Error ? error.message : 'Failed to submit booking');
+    } finally {
       setIsLoading(false);
     }
   };
 
-  const calculateTotal = () => {
-    const selectedSlot = experience.slots.find(slot => 
-      formatDateForComparison(new Date(slot.date)) === formatDateForComparison(selectedDate) &&
-      slot.startTime === watch('time')
-    );
+  const calculateTotal = (): number => {
+    if (!selectedDate) return experience.price * (watch('guests') || 1);
     
-    const pricePerPerson = selectedSlot?.price || experience.price;
-    return (pricePerPerson * (watch('guests') || 1)).toFixed(2);
+    try {
+      const formattedSelectedDate = formatDateForComparison(selectedDate);
+      if (!formattedSelectedDate) return experience.price * (watch('guests') || 1);
+
+      const selectedSlot = experience.slots?.find(slot => {
+        const slotDate = formatDateForComparison(slot.date);
+        return slotDate && formattedSelectedDate && slotDate === formattedSelectedDate && slot.startTime === watch('time');
+      });
+      
+      const pricePerPerson = selectedSlot?.price || experience.price;
+      const subtotal = pricePerPerson * (watch('guests') || 1);
+      return Math.max(0, subtotal - promoDiscount);
+    } catch (error) {
+      console.error('Error calculating total:', error);
+      return Math.max(0, (experience.price * (watch('guests') || 1)) - promoDiscount);
+    }
   };
 
   if (bookingSuccess) {
     return (
-      <div className="bg-green-50 border border-green-200 rounded-lg p-6 mt-6">
+      <div className="bg-white shadow rounded-lg p-6 mt-6">
         <div className="text-center">
+          <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-green-100">
+            <svg className="h-6 w-6 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+            </svg>
+          </div>
+          <h3 className="mt-3 text-lg font-medium text-gray-900">Booking Confirmed!</h3>
+          <p className="mt-2 text-sm text-gray-500">
+            Your booking reference is: <span className="font-mono font-bold">{bookingRef}</span>
+          </p>
+          <div className="mt-6">
+            <button
+              onClick={() => {
+                const invoiceContent = `
+                  ===== BOOKING CONFIRMATION =====
+                  Reference: ${bookingRef}
+                  Date: ${new Date().toLocaleDateString()}
+                  
+                  CUSTOMER DETAILS:
+                  Name: ${watch('name')}
+                  Email: ${watch('email')}
+                  Phone: ${watch('phone')}
+                  
+                  BOOKING DETAILS:
+                  Experience: ${experience.title}
+                  Date: ${watch('date')}
+                  Time: ${watch('time')}
+                  Guests: ${watch('guests')}
+                  
+                  PRICE DETAILS:
+                  Base Price: $${experience.price} x ${watch('guests')} guests
+                  ${appliedPromoCode ? `Promo Code (${appliedPromoCode}): -$${promoDiscount.toFixed(2)}\n` : ''}
+                  Total: $${(experience.price * watch('guests') - promoDiscount).toFixed(2)}
+                  
+                  Thank you for your booking!
+                `;
+                
+                const blob = new Blob([invoiceContent], { type: 'text/plain' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `booking-${bookingRef}.txt`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+              }}
+              className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+            >
+              Download Invoice
+            </button>
+            <button
+              onClick={onClose}
+              className="ml-3 inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+            >
+              Close
+            </button>
+          </div>
           <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-green-100">
             <svg
               className="h-6 w-6 text-green-600"
@@ -216,6 +411,17 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
               Done
             </button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === 'loading') {
+    return (
+      <div className="bg-white shadow rounded-lg p-6 mt-6">
+        <div className="text-center py-4">
+          <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
+          <p className="mt-2 text-gray-600">Checking authentication...</p>
         </div>
       </div>
     );
@@ -314,11 +520,10 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
             {...register('time', { required: 'Please select a time slot' })}
             value={selectedTime}
             onChange={(e) => {
-              const selectedTimeSlot = availableTimes.find(time => time.value === e.target.value);
-              if (selectedTimeSlot) {
-                setSelectedDate(new Date(selectedTimeSlot.date));
-                setSelectedTime(selectedTimeSlot.value);
-              }
+              const selectedTime = e.target.value;
+              setSelectedTime(selectedTime);
+              // Update the form value
+              setValue('time', selectedTime, { shouldValidate: true });
             }}
           >
             <option value="" className="text-gray-900">Select a time</option>
@@ -370,39 +575,28 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
         </div>
 
         {/* Promo Code */}
-        {showPromoField ? (
-          <div>
-            <label htmlFor="promoCode" className="block text-sm font-medium text-gray-700 mb-1">
-              Promo Code
-            </label>
-            <div className="flex">
-              <input
-                type="text"
-                id="promoCode"
-                className="shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md text-gray-900"
-                placeholder="Enter promo code"
-                value={promoCode}
-                onChange={(e) => setPromoCode(e.target.value)}
-              />
-              <button
-                type="button"
-                className="ml-2 px-3 py-1.5 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
-                onClick={() => setShowPromoField(false)}
-              >
-                Cancel
-              </button>
-            </div>
+        <div className="mt-2">
+          <div className="mt-4">
+            <PromoCodeInput
+              amount={calculateTotal()}
+              onApply={(code, discount) => {
+                setAppliedPromoCode(code);
+                setPromoDiscount(discount);
+                setPromoError('');
+              }}
+              onRemove={() => {
+                setAppliedPromoCode(null);
+                setPromoDiscount(0);
+              }}
+              appliedCode={appliedPromoCode || undefined}
+              discountAmount={promoDiscount}
+              experienceId={experience._id}
+            />
           </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setShowPromoField(true)}
-            className="flex items-center text-sm text-indigo-600 hover:text-indigo-500"
-          >
-            <TagIcon className="h-4 w-4 mr-1" />
-            Add promo code
-          </button>
-        )}
+          {promoError && (
+            <p className="mt-1 text-sm text-red-600">{promoError}</p>
+          )}
+        </div>
 
         {/* Special Requests */}
         <div>

@@ -32,14 +32,13 @@ export function ExperienceDetails({ experience }: ExperienceDetailsProps) {
   const reviews = experience.reviews || [];
   const slots = experience.slots || [];
   const firstSlot = slots[0] || {};
-
   const tabs = [
     { name: 'Overview', id: 'overview' },
     { name: 'What\'s included', id: 'included' },
     { name: 'Requirements', id: 'requirements' },
     { name: 'Cancellation', id: 'cancellation' },
-    { name: 'Reviews', id: 'reviews' },
-  ] as const;
+    { name: 'Reviews', id: 'reviews' }
+  ];
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">

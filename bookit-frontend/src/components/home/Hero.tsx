@@ -40,13 +40,6 @@ export function Hero() {
           </main>
         </div>
       </div>
-      <div className="lg:absolute lg:inset-y-0 lg:right-0 lg:w-1/2 flex items-center justify-center">
-        <img
-          className="h-auto w-3/4 object-contain"
-          src="/82a78e0996a66aeb4d079ebaeb5cee43da6f1f88.png"
-          alt="Highway Delight Logo"
-        />
-      </div>
     </div>
   );
 }
