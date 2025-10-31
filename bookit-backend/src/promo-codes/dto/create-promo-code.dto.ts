@@ -1,11 +1,21 @@
 import { Transform } from 'class-transformer';
-import { IsArray, IsBoolean, IsDateString, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsDateString,
+  IsEnum,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 import { PromoCodeType } from '../schemas/promo-code.schema';
 
 export class CreatePromoCodeDto {
   @IsString()
   @IsNotEmpty()
-  @Transform(({ value }) => value.toUpperCase())
+  @Transform(({ value }: { value: string }) => value.toUpperCase())
   code: string;
 
   @IsEnum(PromoCodeType)
@@ -54,4 +64,8 @@ export class CreatePromoCodeDto {
   @IsBoolean()
   @IsOptional()
   isFirstTimeUserOnly?: boolean;
+
+  @IsString()
+  @IsOptional()
+  createdBy?: string;
 }

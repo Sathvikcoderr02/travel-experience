@@ -27,7 +27,13 @@ let PromoCodesController = class PromoCodesController {
     constructor(promoCodesService) {
         this.promoCodesService = promoCodesService;
     }
-    create(createPromoCodeDto) {
+    create(req, createPromoCodeDto) {
+        if (req.user?.sub) {
+            createPromoCodeDto.createdBy = req.user.sub;
+        }
+        else if (req.user?.userId) {
+            createPromoCodeDto.createdBy = req.user.userId;
+        }
         return this.promoCodesService.create(createPromoCodeDto);
     }
     findAll(activeOnly) {
@@ -64,11 +70,12 @@ exports.PromoCodesController = PromoCodesController;
 __decorate([
     (0, common_1.Post)(),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
-    (0, roles_decorator_1.Roles)(user_schema_1.UserRole.ADMIN),
+    (0, roles_decorator_1.Roles)(user_schema_1.UserRole.ADMIN, user_schema_1.UserRole.USER),
     (0, common_1.UsePipes)(new common_1.ValidationPipe({ transform: true })),
-    __param(0, (0, common_1.Body)()),
+    __param(0, (0, common_1.Request)()),
+    __param(1, (0, common_1.Body)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [create_promo_code_dto_1.CreatePromoCodeDto]),
+    __metadata("design:paramtypes", [Object, create_promo_code_dto_1.CreatePromoCodeDto]),
     __metadata("design:returntype", void 0)
 ], PromoCodesController.prototype, "create", null);
 __decorate([

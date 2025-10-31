@@ -26,6 +26,7 @@ class CreatePromoCodeDto {
     usageLimit;
     applicableExperiences;
     isFirstTimeUserOnly;
+    createdBy;
 }
 exports.CreatePromoCodeDto = CreatePromoCodeDto;
 __decorate([
@@ -92,4 +93,9 @@ __decorate([
     (0, class_validator_1.IsOptional)(),
     __metadata("design:type", Boolean)
 ], CreatePromoCodeDto.prototype, "isFirstTimeUserOnly", void 0);
+__decorate([
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.IsOptional)(),
+    __metadata("design:type", String)
+], CreatePromoCodeDto.prototype, "createdBy", void 0);
 //# sourceMappingURL=create-promo-code.dto.js.map

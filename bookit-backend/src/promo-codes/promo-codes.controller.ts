@@ -27,9 +27,20 @@ export class PromoCodesController {
 
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @UsePipes(new ValidationPipe({ transform: true }))
-  create(@Body() createPromoCodeDto: CreatePromoCodeDto) {
+  create(
+    @Request() req: { user?: { sub?: string; userId?: string } },
+    @Body() createPromoCodeDto: CreatePromoCodeDto,
+  ) {
+    // Add the user ID who created the promo code
+    // The user ID is available in req.user.sub from the JWT payload
+    if (req.user?.sub) {
+      createPromoCodeDto.createdBy = req.user.sub;
+    } else if (req.user?.userId) {
+      // Fallback to userId if sub is not available
+      createPromoCodeDto.createdBy = req.user.userId;
+    }
     return this.promoCodesService.create(createPromoCodeDto);
   }
 

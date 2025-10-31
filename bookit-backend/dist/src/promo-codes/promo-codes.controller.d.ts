@@ -5,7 +5,12 @@ import { ValidatePromoCodeDto } from './dto/validate-promo-code.dto';
 export declare class PromoCodesController {
     private readonly promoCodesService;
     constructor(promoCodesService: PromoCodesService);
-    create(createPromoCodeDto: CreatePromoCodeDto): Promise<import("./schemas/promo-code.schema").PromoCode>;
+    create(req: {
+        user?: {
+            sub?: string;
+            userId?: string;
+        };
+    }, createPromoCodeDto: CreatePromoCodeDto): Promise<import("./schemas/promo-code.schema").PromoCode>;
     findAll(activeOnly: string): Promise<import("./schemas/promo-code.schema").PromoCode[]>;
     findOne(id: string): Promise<import("./schemas/promo-code.schema").PromoCode>;
     update(id: string, updatePromoCodeDto: UpdatePromoCodeDto): Promise<import("./schemas/promo-code.schema").PromoCode>;

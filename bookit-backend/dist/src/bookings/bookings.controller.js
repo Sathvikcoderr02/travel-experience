@@ -26,32 +26,62 @@ let BookingsController = class BookingsController {
     constructor(bookingsService) {
         this.bookingsService = bookingsService;
     }
-    create(req, createBookingDto) {
-        const userId = req.user.userId;
-        return this.bookingsService.create({
+    async create(req, createBookingDto) {
+        if (!req.user?._id) {
+            throw new common_1.BadRequestException('Invalid user data');
+        }
+        const userId = req.user._id.toString();
+        return await this.bookingsService.create({
             ...createBookingDto,
             userId,
         });
     }
-    findAll(req) {
-        const userId = req.user.userId;
-        return this.bookingsService.findAll(userId);
+    async findAll(req) {
+        if (!req.user?._id) {
+            throw new common_1.BadRequestException('Invalid user data');
+        }
+        const userId = req.user._id.toString();
+        return await this.bookingsService.findAll(userId);
     }
-    findOne(req, id) {
-        const userId = req.user.userId;
-        return this.bookingsService.findOne(id, userId);
+    async getAnalytics(req) {
+        if (!req.user?._id) {
+            throw new common_1.BadRequestException('Invalid user data');
+        }
+        const userId = req.user._id.toString();
+        return await this.bookingsService.getBookingAnalytics(userId);
     }
-    update(req, id, updateBookingDto) {
-        const userId = req.user.userId;
-        return this.bookingsService.update(id, userId, updateBookingDto);
+    async findOne(req, id) {
+        if (!req.user?._id) {
+            throw new common_1.BadRequestException('Invalid user data');
+        }
+        const userId = req.user._id.toString();
+        const booking = await this.bookingsService.findOne(id, userId);
+        if (!booking) {
+            throw new common_1.NotFoundException('Booking not found');
+        }
+        return booking;
     }
-    cancel(req, id, reason) {
-        const userId = req.user.userId;
-        return this.bookingsService.cancelBooking(id, userId, reason);
+    async update(req, id, updateBookingDto) {
+        if (!req.user?._id) {
+            throw new common_1.BadRequestException('Invalid user data');
+        }
+        const userId = req.user._id.toString();
+        const updated = await this.bookingsService.update(id, userId, updateBookingDto);
+        if (!updated) {
+            throw new common_1.NotFoundException('Booking not found or update failed');
+        }
+        return updated;
     }
-    getAnalytics(req) {
-        const userId = req.user.userId;
-        return this.bookingsService.getBookingAnalytics(userId);
+    async cancel(req, id, reason) {
+        if (!req.user?._id) {
+            throw new common_1.BadRequestException('Invalid user data');
+        }
+        const userId = req.user._id.toString();
+        const cancelled = await this.bookingsService.cancelBooking(id, userId, reason);
+        if (!cancelled) {
+            throw new common_1.NotFoundException('Booking not found or cancellation failed');
+        }
+        return cancelled;
     }
 };
 exports.BookingsController = BookingsController;
@@ -59,57 +89,57 @@ __decorate([
     (0, common_1.Post)(),
     (0, roles_decorator_1.Roles)(user_schema_1.UserRole.USER, user_schema_1.UserRole.ADMIN),
     (0, common_1.UsePipes)(new common_1.ValidationPipe({ transform: true })),
-    __param(0, (0, common_1.Request)()),
+    __param(0, (0, common_1.Req)()),
     __param(1, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object, create_booking_dto_1.CreateBookingDto]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], BookingsController.prototype, "create", null);
 __decorate([
     (0, common_1.Get)(),
     (0, roles_decorator_1.Roles)(user_schema_1.UserRole.USER, user_schema_1.UserRole.ADMIN),
-    __param(0, (0, common_1.Request)()),
+    __param(0, (0, common_1.Req)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], BookingsController.prototype, "findAll", null);
+__decorate([
+    (0, common_1.Get)('analytics/overview'),
+    (0, roles_decorator_1.Roles)(user_schema_1.UserRole.USER, user_schema_1.UserRole.ADMIN),
+    __param(0, (0, common_1.Req)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], BookingsController.prototype, "getAnalytics", null);
 __decorate([
     (0, common_1.Get)(':id'),
     (0, roles_decorator_1.Roles)(user_schema_1.UserRole.USER, user_schema_1.UserRole.ADMIN),
-    __param(0, (0, common_1.Request)()),
+    __param(0, (0, common_1.Req)()),
     __param(1, (0, common_1.Param)('id')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object, String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], BookingsController.prototype, "findOne", null);
 __decorate([
     (0, common_1.Put)(':id'),
     (0, roles_decorator_1.Roles)(user_schema_1.UserRole.USER, user_schema_1.UserRole.ADMIN),
-    __param(0, (0, common_1.Request)()),
+    __param(0, (0, common_1.Req)()),
     __param(1, (0, common_1.Param)('id')),
     __param(2, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object, String, update_booking_dto_1.UpdateBookingDto]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], BookingsController.prototype, "update", null);
 __decorate([
     (0, common_1.Post)(':id/cancel'),
     (0, roles_decorator_1.Roles)(user_schema_1.UserRole.USER, user_schema_1.UserRole.ADMIN),
-    __param(0, (0, common_1.Request)()),
+    __param(0, (0, common_1.Req)()),
     __param(1, (0, common_1.Param)('id')),
     __param(2, (0, common_1.Body)('reason')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object, String, String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], BookingsController.prototype, "cancel", null);
-__decorate([
-    (0, common_1.Get)('analytics/overview'),
-    (0, roles_decorator_1.Roles)(user_schema_1.UserRole.USER, user_schema_1.UserRole.ADMIN),
-    __param(0, (0, common_1.Request)()),
-    __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
-    __metadata("design:returntype", void 0)
-], BookingsController.prototype, "getAnalytics", null);
 exports.BookingsController = BookingsController = __decorate([
     (0, common_1.Controller)('bookings'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),

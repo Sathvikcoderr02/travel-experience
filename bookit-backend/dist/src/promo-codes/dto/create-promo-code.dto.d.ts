@@ -12,4 +12,5 @@ export declare class CreatePromoCodeDto {
     usageLimit?: number;
     applicableExperiences?: string[];
     isFirstTimeUserOnly?: boolean;
+    createdBy?: string;
 }

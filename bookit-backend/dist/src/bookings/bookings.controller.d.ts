@@ -1,13 +1,27 @@
+import { Request } from 'express';
+import { Types } from 'mongoose';
 import { BookingsService } from './bookings.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { UpdateBookingDto } from './dto/update-booking.dto';
+import { User } from '../users/schemas/user.schema';
+interface AuthenticatedRequest extends Request {
+    user: User & {
+        _id: Types.ObjectId;
+    };
+}
+interface AuthenticatedRequest extends Request {
+    user: User & {
+        _id: Types.ObjectId;
+    };
+}
 export declare class BookingsController {
     private readonly bookingsService;
     constructor(bookingsService: BookingsService);
-    create(req: any, createBookingDto: CreateBookingDto): Promise<import("./schemas/booking.schema").Booking>;
-    findAll(req: any): Promise<import("./schemas/booking.schema").Booking[]>;
-    findOne(req: any, id: string): Promise<import("./schemas/booking.schema").Booking>;
-    update(req: any, id: string, updateBookingDto: UpdateBookingDto): Promise<import("./schemas/booking.schema").Booking>;
-    cancel(req: any, id: string, reason: string): Promise<import("./schemas/booking.schema").Booking>;
-    getAnalytics(req: any): Promise<any>;
+    create(req: AuthenticatedRequest, createBookingDto: CreateBookingDto): Promise<any>;
+    findAll(req: AuthenticatedRequest): Promise<any>;
+    getAnalytics(req: AuthenticatedRequest): Promise<any>;
+    findOne(req: AuthenticatedRequest, id: string): Promise<any>;
+    update(req: AuthenticatedRequest, id: string, updateBookingDto: UpdateBookingDto): Promise<any>;
+    cancel(req: AuthenticatedRequest, id: string, reason: string): Promise<any>;
 }
+export {};
