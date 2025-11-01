@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
-import { useForm } from 'react-hook-form';
-import { useSession } from 'next-auth/react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useForm, useFieldArray } from 'react-hook-form';
+import { useAuth } from '@/contexts/AuthContext';
 
 declare module 'next-auth' {
   interface Session {
@@ -15,6 +15,7 @@ declare module 'next-auth' {
   }
 }
 import { format, addDays, isAfter, isBefore, isSameDay, parseISO } from 'date-fns';
+import { apiClient } from '@/lib/api/client';
 import { CalendarIcon, UserGroupIcon } from '@heroicons/react/24/outline';
 import { PromoCodeInput } from '../checkout/PromoCodeInput';
 import { DateRange } from 'react-date-range';
@@ -41,13 +42,17 @@ interface Experience extends Omit<APIExperience, 'slots'> {
   slots: ExperienceSlot[];
 }
 
+type Attendee = {
+  name: string;
+  email: string;
+  phone: string;
+};
+
 type BookingFormData = {
   date: string;
   time: string;
   guests: number;
-  name: string;
-  email: string;
-  phone: string;
+  attendees: Attendee[];
   promoCode?: string;
   specialRequests?: string;
 };
@@ -71,19 +76,7 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
   const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
   const [promoDiscount, setPromoDiscount] = useState<number>(0);
   const [promoError, setPromoError] = useState<string>('');
-  const { data: session, status } = useSession();
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-
-  useEffect(() => {
-    setIsAuthenticated(status === 'authenticated');
-  }, [status]);
-
-  // Redirect to login if not authenticated
-  useEffect(() => {
-    if (status === 'unauthenticated') {
-      setBookingError('You must be logged in to make a booking');
-    }
-  }, [status]);
+  const { user, isAuthenticated, loading } = useAuth();
   
   // Form handling with react-hook-form
   const {
@@ -94,19 +87,43 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
     setValue,
     getValues,
     setError,
-    clearErrors
+    clearErrors,
+    control
   } = useForm<BookingFormData>({
     defaultValues: {
       date: format(selectedDate, 'yyyy-MM-dd'),
       time: '',
       guests: 1,
-      name: '',
-      email: '',
-      phone: '',
+      attendees: [{
+        name: '',
+        email: '',
+        phone: ''
+      }],
       promoCode: '',
       specialRequests: ''
     }
   });
+
+  const { fields, append, remove } = useFieldArray<BookingFormData>({
+    control,
+    name: 'attendees'
+  });
+
+  // Initialize attendees array based on guest count
+  useEffect(() => {
+    const currentGuests = watch('guests') || 1;
+    const currentAttendees = watch('attendees') || [];
+    
+    if (currentAttendees.length < currentGuests) {
+      const newAttendees = [...currentAttendees];
+      while (newAttendees.length < currentGuests) {
+        newAttendees.push({ name: '', email: '', phone: '' });
+      }
+      setValue('attendees', newAttendees);
+    } else if (currentAttendees.length > currentGuests) {
+      setValue('attendees', currentAttendees.slice(0, currentGuests));
+    }
+  }, [watch('guests'), watch('attendees'), setValue]);
 
   // Helper function to format dates for comparison
   const formatDateForComparison = (date: Date | string): string => {
@@ -191,15 +208,47 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
       formatDateForComparison(date) === formatDateForComparison(selectedDate)
     )?.[1] || [];
 
-    return slotsForDate.map(slot => ({
+    // Process each slot to create sub-slots based on available seats
+    const processedSlots = slotsForDate.flatMap(slot => {
+      const subSlots = [];
+      const start = new Date(`2000-01-01T${slot.startTime}`);
+      const end = new Date(`2000-01-01T${slot.endTime}`);
+      const durationMs = end.getTime() - start.getTime();
+      const seatsPerSubSlot = 1; // Each sub-slot represents 1 seat
+      const totalSubSlots = slot.availableSeats;
+
+      for (let i = 0; i < totalSubSlots; i++) {
+        const subSlotStart = new Date(start.getTime() + (durationMs / totalSubSlots) * i);
+        const subSlotEnd = new Date(start.getTime() + (durationMs / totalSubSlots) * (i + 1));
+        
+        subSlots.push({
+          ...slot,
+          startTime: subSlotStart.toTimeString().slice(0, 5),
+          endTime: subSlotEnd.toTimeString().slice(0, 5),
+          availableSeats: seatsPerSubSlot,
+          originalSlotId: slot._id,
+          isSubSlot: true
+        });
+      }
+
+      return subSlots;
+    });
+
+    return processedSlots.map((slot, index) => ({
+      ...slot,
       value: slot.startTime,
-      label: `${slot.startTime} - ${slot.endTime} (${slot.availableSeats} spot${slot.availableSeats !== 1 ? 's' : ''} left)`,
-      availableSeats: slot.availableSeats,
-      slotId: slot._id || `slot-${Math.random().toString(36).substr(2, 9)}`
+      label: `${slot.startTime} (1 spot left)`,
+      slotId: slot._id || `subslot-${index}`,
+      availableSeats: 1
     }));
   })();
 
-  const onSubmit: SubmitHandler<BookingFormData> = async (data) => {
+  const onSubmit: SubmitHandler<BookingFormData> = async (data, event) => {
+    if (event) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    
     if (isLoading) return;
     
     try {
@@ -239,64 +288,61 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
       const subtotal = selectedSlot.price * data.guests;
       const totalAmount = subtotal - promoDiscount;
 
+          // Get user ID from session
+      if (!isAuthenticated || !user?.id) {
+        throw new Error('Please log in to book an experience');
+      }
+
       // Prepare the booking data for the backend
       const bookingData = {
+        userId: user.id,
         experienceId: experience._id,
         experienceTitle: experience.title,
-        date: data.date, // Ensure this is in YYYY-MM-DD format
+        date: data.date,
         slot: {
           startTime: selectedSlot.startTime,
           endTime: selectedSlot.endTime,
           price: selectedSlot.price
         },
-        attendees: [{
-          name: data.name,
-          email: data.email,
-          phone: data.phone
-        }],
+        attendees: data.attendees.slice(0, data.guests).map(attendee => ({
+          name: attendee.name.trim(),
+          email: attendee.email.trim().toLowerCase(),
+          phone: attendee.phone.trim()
+        })),
         payment: {
           amount: totalAmount,
           currency: 'USD',
           status: 'pending'
         },
-        // Keep promo code related fields as is
         promoCode: appliedPromoCode || undefined,
         discountAmount: promoDiscount,
         status: 'confirmed',
-        specialRequests: data.specialRequests || ''
+        specialRequests: data.specialRequests?.trim() || ''
       };
 
-      if (!isAuthenticated || !session) {
-        throw new Error('You must be logged in to make a booking');
+      // Submit booking using the apiClient
+      interface BookingResponse {
+        referenceId: string;
+        _id: string;
       }
-
-      const token = session.accessToken;
-      if (!token) {
-        throw new Error('No access token found. Please log in again.');
-      }
-
-      // Submit booking with auth token
-      const response = await fetch('/api/bookings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(bookingData),
-      });
-
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(error.message || 'Failed to create booking');
-      }
-
-      const result = await response.json();
-      setBookingRef(result.referenceId);
+      
+      const result = await apiClient.post<BookingResponse>('/bookings', bookingData);
+      setBookingRef(result.referenceId || result._id);
       setBookingSuccess(true);
       
-    } catch (error) {
+    } catch (error: any) {
       console.error('Booking error:', error);
-      setBookingError(error instanceof Error ? error.message : 'Failed to submit booking');
+      
+      // Handle 401 Unauthorized errors specifically
+      if (error.response?.status === 401) {
+        setBookingError('Your session has expired. Please refresh the page and log in again.');
+      } else {
+        // For other errors, show the error message from the server or a generic message
+        const errorMessage = error.response?.data?.message || 
+                           error.message || 
+                           'Failed to submit booking. Please try again.';
+        setBookingError(errorMessage);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -345,9 +391,9 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
                   Date: ${new Date().toLocaleDateString()}
                   
                   CUSTOMER DETAILS:
-                  Name: ${watch('name')}
-                  Email: ${watch('email')}
-                  Phone: ${watch('phone')}
+                  Name: ${watch('attendees.0.name')}
+                  Email: ${watch('attendees.0.email')}
+                  Phone: ${watch('attendees.0.phone')}
                   
                   BOOKING DETAILS:
                   Experience: ${experience.title}
@@ -431,7 +477,10 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
     <div className="bg-white shadow rounded-lg p-6 mt-6">
       <h3 className="text-lg font-medium text-gray-900 mb-4">Book your experience</h3>
       
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+      <form onSubmit={(e) => {
+        e.preventDefault();
+        handleSubmit(onSubmit)(e);
+      }} className="space-y-4">
         {/* Available Slots Summary */}
         <div className="mb-6">
           <h4 className="text-sm font-medium text-gray-700 mb-2">Available Dates & Times</h4>
@@ -572,6 +621,86 @@ export function BookingForm({ experience, onClose }: BookingFormProps) {
               ))}
             </select>
           </div>
+        </div>
+
+        {/* Attendee Information */}
+        <div className="space-y-4">
+          <h4 className="text-sm font-medium text-gray-700">Attendee Information</h4>
+          {fields.map((field, index) => (
+            <div key={field.id} className="bg-gray-50 p-4 rounded-md">
+              <h5 className="text-sm font-medium text-gray-700 mb-3">
+                Attendee {index + 1}
+                {index > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => remove(index)}
+                    className="ml-2 text-xs text-red-600 hover:text-red-800"
+                  >
+                    Remove
+                  </button>
+                )}
+              </h5>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm text-black"
+                    {...register(`attendees.${index}.name`, { required: 'Name is required' })}
+                    placeholder="John Doe"
+                  />
+                  {errors.attendees?.[index]?.name && (
+                    <p className="mt-1 text-xs text-red-600">{errors.attendees[index]?.name?.message}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Email Address *
+                  </label>
+                  <input
+                    type="email"
+                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm text-black"
+                    {...register(`attendees.${index}.email`, {
+                      required: 'Email is required',
+                      pattern: {
+                        value: /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i,
+                        message: 'Invalid email address'
+                      }
+                    })}
+                    placeholder="john@example.com"
+                  />
+                  {errors.attendees?.[index]?.email && (
+                    <p className="mt-1 text-xs text-red-600">{errors.attendees[index]?.email?.message}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Phone Number *
+                  </label>
+                  <input
+                    type="tel"
+                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm text-black"
+                    {...register(`attendees.${index}.phone`, {
+                      required: 'Phone number is required',
+                      pattern: {
+                        value: /^[0-9\-\+\(\)\s]{10,}$/,
+                        message: 'Please enter a valid phone number'
+                      }
+                    })}
+                    placeholder="+1 (555) 123-4567"
+                  />
+                  {errors.attendees?.[index]?.phone && (
+                    <p className="mt-1 text-xs text-red-600">{errors.attendees[index]?.phone?.message}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
 
         {/* Promo Code */}

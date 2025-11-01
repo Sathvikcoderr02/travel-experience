@@ -12,15 +12,25 @@ export type RegisterData = {
   confirmPassword: string;
 };
 
+export type User = {
+  _id: string;
+  id?: string; // For backward compatibility
+  name: string;
+  email: string;
+  role: string;
+  isEmailVerified: boolean;
+  emailVerificationToken?: string | null;
+  passwordResetToken?: string | null;
+  passwordResetExpires?: Date | null | string;
+  createdAt?: string | Date;
+  updatedAt?: string | Date;
+  __v?: number;
+};
+
 export type AuthResponse = {
   accessToken: string;
   refreshToken: string;
-  user: {
-    id: string;
-    name: string;
-    email: string;
-    role: string;
-  };
+  user: User;
 };
 
 export const login = async (credentials: LoginCredentials): Promise<AuthResponse> => {
@@ -69,7 +79,7 @@ export const getCurrentUser = async (): Promise<AuthResponse['user'] | null> => 
   } catch (error) {
     console.error('Error refreshing token:', error);
     // Clear auth data if refresh fails
-    localStorage.removeItem('accessToken');
+    localStorage.removeItem('authToken');
     localStorage.removeItem('refreshToken');
     localStorage.removeItem('user');
     return null;

@@ -40,15 +40,24 @@ export const authOptions: NextAuthOptions = {
     strategy: 'jwt',
   },
   callbacks: {
-    async jwt({ token, user }) {
-      if (user) {
+    async jwt({ token, user, account }) {
+      // Initial sign in
+      if (account && user) {
         token.id = user.id;
+        // Add access token to the JWT token
+        if (account.access_token) {
+          token.accessToken = account.access_token;
+        }
       }
       return token;
     },
     async session({ session, token }) {
-      if (session.user) {
-        session.user.id = token.id as string;
+      // Add the access token to the session
+      if (token) {
+        session.accessToken = token.accessToken as string;
+        if (session.user) {
+          session.user.id = token.id as string;
+        }
       }
       return session;
     },
@@ -57,12 +66,11 @@ export const authOptions: NextAuthOptions = {
     signIn: '/login',
   },
   secret: process.env.NEXTAUTH_SECRET || 'your-secret-key', // In production, use environment variable
-  debug: process.env.NODE_ENV === 'development',
 };
-
 // Extend the built-in session types
 declare module 'next-auth' {
   interface Session {
+    accessToken?: string;
     user: {
       id: string;
       name?: string | null;
@@ -70,9 +78,16 @@ declare module 'next-auth' {
       image?: string | null;
     };
   }
+  
   interface User {
     id: string;
     name?: string | null;
     email?: string | null;
   }
 }
+
+declare module 'next-auth/jwt' {
+  interface JWT {
+    id?: string;
+    accessToken?: string;
+  }

@@ -2,15 +2,10 @@
 
 import { createContext, useContext, ReactNode, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { login as loginService, logout as logoutService, getCurrentUser, register as registerService, AuthResponse, RegisterData as RegisterDataType, LoginCredentials as LoginCredentialsType } from '@/lib/api/auth';
+import { login as loginService, logout as logoutService, getCurrentUser, register as registerService, AuthResponse, RegisterData as RegisterDataType, LoginCredentials as LoginCredentialsType, User } from '@/lib/api/auth';
 import { apiClient } from '@/lib/api/client';
 
-type User = {
-  id: string;
-  name: string;
-  email: string;
-  role: string;
-};
+// User type is now imported from auth.ts
 
 type LoginCredentials = {
   email: string;
@@ -48,17 +43,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     console.log('Setting auth data:', {
       hasAccessToken: !!data.accessToken,
       hasRefreshToken: !!data.refreshToken,
-      user: data.user ? { id: data.user.id, email: data.user.email } : null
+      user: data.user ? { id: data.user._id, email: data.user.email } : null
     });
     
-    // Store tokens and user data in localStorage
-    localStorage.setItem('accessToken', data.accessToken);
-    localStorage.setItem('refreshToken', data.refreshToken);
-    localStorage.setItem('user', JSON.stringify(data.user));
+    // Create a normalized user object with both _id and id for backward compatibility
+    const normalizedUser = {
+      ...data.user,
+      id: data.user._id // Ensure id is always set from _id
+    };
     
-    // Also set the default Authorization header for future requests
-    if (data.accessToken) {
-      apiClient.defaults.headers.common['Authorization'] = `Bearer ${data.accessToken}`;
+    // Store tokens and user data in localStorage
+    localStorage.setItem('authToken', data.accessToken); // Using consistent key
+    localStorage.setItem('refreshToken', data.refreshToken);
+    localStorage.setItem('user', JSON.stringify(normalizedUser));
+    
+    // Set the authorization header for future requests
+    if (apiClient) {
+      // Use the public API to set the auth token
+      apiClient.setAuthToken(data.accessToken);
     }
     
     // Update the user state
@@ -68,27 +70,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clearAuthData = useCallback(() => {
-    localStorage.removeItem('accessToken');
+    localStorage.removeItem('authToken');
     localStorage.removeItem('refreshToken');
     localStorage.removeItem('user');
+    if (apiClient) {
+      apiClient.setAuthToken(null);
+    }
     setUser(null);
-  }, []);
+  }, [apiClient]);
 
   const loadUser = useCallback(async () => {
     console.log('loadUser called');
+    const storedToken = localStorage.getItem('authToken');
+    const refreshToken = localStorage.getItem('refreshToken');
+    console.log('Auth - Stored Token:', storedToken || 'No token found');
+    console.log('Auth - Refresh Token:', refreshToken || 'No refresh token');
+    
     setIsLoading(true);
     
     try {
-      // Try to get the current user using the refresh token
-      console.log('Fetching current user...');
+      // First check if we have a user in localStorage
+      const storedUser = localStorage.getItem('user');
+      console.log('Auth - Stored User:', storedUser ? 'User data exists' : 'No user data');
+      if (storedUser) {
+        try {
+          const parsedUser = JSON.parse(storedUser);
+          // Basic validation of stored user data
+          if (parsedUser && (parsedUser.id || parsedUser._id) && parsedUser.email) {
+            console.log('Using stored user data');
+            // Ensure we have both _id and id for backward compatibility
+            const validUser = {
+              ...parsedUser,
+              _id: parsedUser._id || parsedUser.id,
+              id: parsedUser.id || parsedUser._id
+            };
+            setUser(validUser);
+            return; // Exit early if we have valid stored user
+          }
+        } catch (e) {
+          console.warn('Failed to parse stored user data', e);
+        }
+      }
+
+      // If no valid stored user, try to get fresh data from API
+      console.log('Fetching current user from API...');
       const userData = await getCurrentUser();
-      console.log('User data from API:', userData);
       
-      if (userData) {
+      if (userData && (userData._id || userData.id) && userData.email) {
         console.log('User authenticated, updating state');
-        setUser(userData);
-        // Store user data in localStorage for quick access
-        localStorage.setItem('user', JSON.stringify(userData));
+        // Ensure we have both _id and id for backward compatibility
+        const validUser: User = {
+          ...userData,
+          _id: userData._id || userData.id!,
+          id: userData.id || userData._id
+        };
+        
+        setUser(validUser);
+        localStorage.setItem('user', JSON.stringify(validUser));
       } else {
         console.log('No valid session found, clearing auth data');
         clearAuthData();
@@ -97,7 +135,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.error('Error in loadUser:', error);
       clearAuthData();
     } finally {
-      console.log('Finished loading user');
       setIsLoading(false);
     }
   }, [clearAuthData]);
@@ -114,31 +151,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       // Call the login service
       console.log('Calling login service...');
-      const data = await loginService(credentials);
-      console.log('Login successful, received data:', data);
+      const response = await loginService(credentials);
       
-      // Store tokens and user data in localStorage
-      localStorage.setItem('accessToken', data.accessToken);
-      localStorage.setItem('refreshToken', data.refreshToken);
+      if (!response || !response.accessToken || !response.user) {
+        throw new Error('Invalid response from server');
+      }
       
-      // Set the user in the context and localStorage
-      const userData = {
-        id: data.user._id || data.user.id,
-        name: data.user.name,
-        email: data.user.email,
-        role: data.user.role
+      const { accessToken, refreshToken, user } = response;
+      
+      // Validate required user fields
+      if (!user._id || !user.email) {
+        throw new Error('Invalid user data received from server');
+      }
+      
+      // Create a properly formatted user object with both _id and id
+      const userData: User = {
+        ...user,
+        id: user._id // Ensure id is set from _id for backward compatibility
       };
       
+      console.log('Login successful, setting user data');
+      console.log('Access Token:', accessToken);
+      console.log('Refresh Token:', refreshToken);
+      console.log('User Info:', {
+        id: user._id,
+        email: user.email,
+        name: user.name
+      });
+      
+      // Store tokens and user data
+      localStorage.setItem('authToken', accessToken);
+      localStorage.setItem('refreshToken', refreshToken);
       localStorage.setItem('user', JSON.stringify(userData));
-      setUser(userData);
       
       // Set the authorization header for future requests
-      apiClient.defaults.headers.common['Authorization'] = `Bearer ${data.accessToken}`;
+      if (apiClient) {
+        apiClient.setAuthToken(accessToken);
+      }
       
-      // Redirect to the specified page
-      console.log('Redirecting to:', redirectTo);
-      router.push(redirectTo);
-      router.refresh(); // Ensure the page is refreshed to update the UI
+      // Update the user state and wait for it to complete
+      await new Promise<void>((resolve) => {
+        setUser(userData);
+        // Small delay to ensure state is updated
+        setTimeout(resolve, 100);
+      });
+      
+      console.log('User state updated, redirecting to:', redirectTo);
+      
+      // Use window.location for a full page reload to ensure all auth state is properly set
+      window.location.href = redirectTo;
     } catch (error: any) {
       console.error('Login failed:', error);
       let errorMessage = 'Login failed. Please try again.';
@@ -164,17 +225,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     
     try {
       // Remove confirmPassword before sending to the server
-      const { confirmPassword, ...userData } = registerData;
-      const data = await registerService(userData);
+      const { confirmPassword, ...formData } = registerData;
+      const response = await registerService(formData);
+      console.log('Registration response:', response);
+      
+      // The server returns user data directly, not wrapped in a 'user' object
+      const userResponse = response as unknown as User & { accessToken?: string; refreshToken?: string };
+      
+      if (!userResponse) {
+        throw new Error('No user data received from server');
+      }
+
+      // Create the auth data structure expected by the frontend
+      const authData: AuthResponse = {
+        user: {
+          _id: userResponse._id || '',
+          id: userResponse.id || '',
+          name: userResponse.name,
+          email: userResponse.email,
+          role: userResponse.role || 'user',
+          isEmailVerified: userResponse.isEmailVerified || false,
+          emailVerificationToken: userResponse.emailVerificationToken || null,
+          passwordResetToken: userResponse.passwordResetToken || null,
+          passwordResetExpires: userResponse.passwordResetExpires || null,
+          createdAt: userResponse.createdAt || new Date().toISOString(),
+          updatedAt: userResponse.updatedAt || new Date().toISOString()
+        },
+        accessToken: userResponse.accessToken || '',
+        refreshToken: userResponse.refreshToken || ''
+      };
       
       // Set auth data and update user state
-      setAuthData(data);
-      setUser(data.user);
+      setAuthData(authData);
+      setUser(authData.user);
       
       // Redirect to home page after successful registration
       router.push('/');
       
-      return data;
+      return authData;
     } catch (error: any) {
       console.error('Registration failed:', error);
       let errorMessage = 'Registration failed. Please try again.';
